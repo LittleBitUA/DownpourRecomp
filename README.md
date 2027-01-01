@@ -2,7 +2,7 @@
 
 # Silent Hill: Downpour — PC Port (DownpourRecomp)
 
-### Play *Silent Hill: Downpour* natively on Windows, in 1080p at 60 FPS, with keyboard + mouse — no emulator required.
+### Play *Silent Hill: Downpour* natively on Windows and Linux, in 1080p at 60 FPS, with keyboard + mouse — no emulator required.
 
 [![Latest release](https://img.shields.io/github/v/release/LittleBitUA/DownpourRecomp?style=for-the-badge&label=Download&color=blue)](https://github.com/LittleBitUA/DownpourRecomp/releases/latest)
 [![Total downloads](https://img.shields.io/github/downloads/LittleBitUA/DownpourRecomp/total?style=for-the-badge&color=brightgreen)](https://github.com/LittleBitUA/DownpourRecomp/releases)
@@ -203,6 +203,42 @@ In-game: **F4** — settings overlay (hot-reloadable cvars), **F7** — achievem
 
 The layout is **portable**: saves, config, and the warm shader cache all live in the game folder. Move the folder — everything moves with it.
 
+### Linux
+
+Linux uses the same `downpour` executable, installer wizards, in-game overlays, and Vulkan render path. There is no `PlayDownpour.exe` launcher on Linux: start `downpour` directly and use the in-game **F4** settings overlay (the same cvars are written to `downpour.toml`).
+
+**Requirements**
+
+- x86-64 Linux distribution with a Vulkan 1.1+ capable GPU and driver (CachyOS/Arch, Ubuntu/Debian, Fedora, etc.) and the Vulkan loader.
+- GTK 3 and X11/XWayland. The window and Vulkan present path currently use the X11 backend (`GDK_BACKEND=x11`); on a Wayland session, install and enable XWayland (`xorg-xwayland` on Arch/CachyOS, `xwayland` on Ubuntu/Debian, `xorg-x11-server-Xwayland` on Fedora). Launching without an X11 `DISPLAY` prints a diagnostic on stderr.
+- An audio stack recognized by SDL at runtime (PipeWire, PulseAudio, or ALSA).
+- For the first-run Title Update download: `curl` or `wget` on `PATH` (or select the TU file manually).
+- Runtime code is built for baseline x86-64 + SSSE3 (no AVX2 requirement), matching Windows.
+
+**Run from a release/build folder:** place your legally-owned game files in `assets/` next to the `downpour` executable (or point `game_data_root` in `downpour.toml` / `--game_data_root=...` at an existing directory). If the executable directory is writable, saves, config, logs, and cache stay in the same portable layout as Windows:
+
+```text
+downpour
+librexruntimerd.so        # and libTracyClientrd.so from the build
+downpour.toml
+assets/
+user/                     # saves and per-content profiles
+cache/                    # warm shader/texture cache
+logs/
+```
+
+**System-wide / read-only installs** (`/usr/bin`, `/opt`, packages) fall back to XDG paths instead of trying to write beside the executable:
+
+| Data | Location |
+| --- | --- |
+| Config | `$XDG_CONFIG_HOME/downpour/downpour.toml` or `~/.config/downpour/downpour.toml` (packaged config is used as the seed until you save changes) |
+| Saves / user data | `$XDG_DATA_HOME/downpour` or `~/.local/share/downpour` |
+| Cache | `$XDG_CACHE_HOME/downpour` or `~/.cache/downpour` |
+| Logs | `$XDG_STATE_HOME/downpour/logs` or `~/.local/state/downpour/logs` |
+| Default game data (if `game_data_root` is unset) | `$XDG_DATA_HOME/downpour/assets` or `~/.local/share/downpour/assets` |
+
+On Linux, mouse look uses XInput2 raw motion when the runtime was built with libXi headers (`libxi` on Arch/CachyOS, `libxi-dev` on Ubuntu/Debian, `libXi-devel` on Fedora); without them it still builds and falls back to pointer-motion events with a warning in the log. Keyboard/mouse controller emulation, mouse capture/recentering, gamepads (SDL), DualSense adaptive triggers, achievements (F7), diagnostics (F3), the ISO installer wizard (GTK file picker), and Title Update download/staging all work on Linux.
+
 <details>
 <summary><b>Default controls (mouse + keyboard)</b></summary>
 
@@ -343,16 +379,21 @@ Open a [GitHub Issue](https://github.com/LittleBitUA/DownpourRecomp/issues) with
 <details>
 <summary><b>Building from source</b></summary>
 
-### Requirements
+### Windows requirements
 
 Windows 10/11 x86-64, Visual Studio 2022 (17.8+) with C++ workload, CMake ≥ 3.25, Ninja ≥ 1.11, LLVM/Clang on `PATH`, and a legal copy of the game (`title id 4B4E0823`, hash `7A3D5809776EE6AB`).
 
-### Steps
+### Windows steps
 
 ```bash
-# 1. Build the SDK (Downpour fork)
-git clone https://github.com/LittleBitUA/rexglue-sdk-dpour.git
-# 2. Provide your XEX at assets/default.xex (gitignored)
+# 1. Build the SDK (Downpour fork, including its git submodules)
+git clone --recursive -b dpour-main \
+    https://github.com/LittleBitUA/rexglue-sdk-dpour.git
+# If it is already cloned without submodules:
+# git -C rexglue-sdk-dpour submodule update --init --recursive
+# 2. Provide the merged TU1 XEX at assets/default.tu1.xex (gitignored).
+#    This is the target named in downpour_manifest.toml; the base
+#    assets/default.xex is only checked by the installer.
 # 3. Generate the recompiled sources
 rexglue codegen --manifest downpour_manifest.toml
 # 4. Configure + build
@@ -363,6 +404,89 @@ ninja -C out/build/win-amd64 downpour
 ```
 
 Produces `downpour.exe` + `rexruntimerd.dll`. Deploy them together — they are a matched pair.
+
+### Linux requirements
+
+A modern x86-64 Linux distribution (CachyOS/Arch, Ubuntu/Debian, Fedora, ...) with:
+
+- **Build-time:** Clang 18+ (the SDK checks for Clang), CMake ≥ 3.25, Ninja, `pkg-config`, GTK 3 development headers, X11/XCB development headers, and development headers for at least one SDL audio backend (ALSA is enough; PipeWire and PulseAudio are optional). Optional: libXi development headers for XInput2 raw mouse motion. All other C/C++ libraries are vendored in the SDK.
+- **Runtime:** Vulkan loader + a Vulkan 1.1+ GPU driver (Mesa RADV/ANV or NVIDIA proprietary), GTK 3, X11/XWayland, and the audio stack used by SDL (PipeWire, PulseAudio, or ALSA). `curl` or `wget` is optional (Title Update download).
+- A legally owned copy of the game dumped to the files described in the Windows steps.
+
+Install the build dependencies per distribution:
+
+```bash
+# Arch / CachyOS
+sudo pacman -S --needed base-devel cmake ninja clang pkgconf gtk3 libx11 \
+    libxcb libxi alsa-lib libpipewire
+
+# Ubuntu / Debian
+sudo apt update
+sudo apt install build-essential cmake ninja-build clang pkg-config \
+    libgtk-3-dev libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev \
+    libasound2-dev libpipewire-0.3-dev
+
+# Fedora
+sudo dnf install gcc-c++ cmake ninja-build clang pkgconf-pkg-config \
+    gtk3-devel libX11-devel libxcb-devel libXi-devel \
+    alsa-lib-devel pipewire-devel
+```
+
+Install the runtime dependencies (in addition to your distribution's GPU driver):
+
+```bash
+# Arch / CachyOS
+sudo pacman -S --needed gtk3 vulkan-icd-loader xorg-xwayland
+# GPU Vulkan driver: vulkan-radeon (AMD), vulkan-intel (Intel),
+# nvidia-utils (NVIDIA), or vulkan-swrast (software rendering).
+
+# Ubuntu / Debian
+sudo apt install libgtk-3-0 libvulkan1 mesa-vulkan-drivers xwayland
+# On Ubuntu 24.04+ the GTK runtime package is named libgtk-3-0t64.
+# NVIDIA users need the distribution NVIDIA driver (e.g. nvidia-driver).
+
+# Fedora
+sudo dnf install gtk3 vulkan-loader mesa-vulkan-drivers xorg-x11-server-Xwayland
+# NVIDIA users need the RPM Fusion NVIDIA driver (akmod-nvidia).
+```
+
+Add your existing audio stack (`pipewire`, `pulseaudio`, or ALSA: `alsa-lib` on Arch/Fedora, `libasound2` on Debian/Ubuntu, or `libasound2t64` on Ubuntu 24.04+) and optionally `curl` or `wget`. `libXi` is optional at build time: without it the port still builds and falls back to pointer-motion events with a warning in the log. The SDK requires its git submodules, so clone it recursively (or run `git submodule update --init --recursive`).
+
+### Linux steps
+
+```bash
+# 1. Clone and build the Downpour SDK fork (Vulkan backend, with submodules)
+git clone --recursive -b dpour-main \
+    https://github.com/LittleBitUA/rexglue-sdk-dpour.git
+# If it is already cloned without submodules:
+# git -C rexglue-sdk-dpour submodule update --init --recursive
+cmake -S rexglue-sdk-dpour -B sdk-build -G Ninja \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+      -DREXGLUE_USE_VULKAN=ON -DREXGLUE_USE_D3D12=OFF \
+      -DREXGLUE_ENABLE_FIDELITYFX=OFF
+cmake --build sdk-build --target rexruntime rexglue -j"$(nproc)"
+
+# 2. Provide the merged TU1 XEX at assets/default.tu1.xex (gitignored)
+# 3. Generate the recompiled sources (codegen needs the same assets/)
+./rexglue-sdk-dpour/out/linux-amd64/rexglue codegen --manifest downpour_manifest.toml
+
+# 4. Configure + build the host
+cmake --preset linux-amd64-relwithdebinfo \
+      -DREXSDK_DIR="$PWD/rexglue-sdk-dpour"
+cmake --build --preset linux-amd64-relwithdebinfo --target downpour
+```
+
+The SDK build writes `rexglue` and `librexruntime*.so` into `rexglue-sdk-dpour/out/linux-amd64/`; the host build stages `librexruntime*.so` and `libTracyClient*.so` next to `out/build/linux-amd64-relwithdebinfo/downpour` automatically (the runtime is loaded via `$ORIGIN` RPATH; deploy those shared libraries together with `downpour`).
+
+For a development run, either symlink/copy `assets/` next to the built executable or write a `downpour.toml` beside it with `game_data_root = "<absolute path to assets>"`. A minimal run looks like:
+
+```bash
+ln -s "$PWD/assets" out/build/linux-amd64-relwithdebinfo/assets
+./out/build/linux-amd64-relwithdebinfo/downpour
+```
+
+To package for a distribution, install `downpour`, its `librexruntime*.so`/`libTracyClient*.so` alongside it (for example in `/usr/lib/downpour` with a wrapper or `$ORIGIN` RPATH), and put the shared `assets/` under the XDG data path or leave it user-supplied in `~/.local/share/downpour/assets`. Because the executable directory is read-only in system installs, config/saves/cache/logs automatically go to the XDG paths listed above.
 
 </details>
 

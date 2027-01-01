@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Silent Hill: Downpour
+Comment=Native recompiled PC port of Silent Hill: Downpour
+Exec=downpour
+TryExec=downpour
+Icon=downpour
+Terminal=false
+Categories=Game;
+Keywords=Silent Hill;Downpour;game;

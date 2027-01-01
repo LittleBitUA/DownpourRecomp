@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +35,7 @@
 #elif defined(__APPLE__)
 #else
 #include <gtk/gtk.h>
+#include <unistd.h>
 #endif
 
 // xboxunity.net hosts the official Silent Hill: Downpour Title Update 1
@@ -528,21 +530,47 @@ bool DownloadToFile(const std::string& url, const std::filesystem::path& destina
 bool DownloadToFile(const std::string& url, const std::filesystem::path& destination,
                     std::atomic<uint64_t>& copied_bytes, std::atomic<uint64_t>& total_bytes,
                     std::string& error) {
-  if (url.find('\'') != std::string::npos || url.find('\\') != std::string::npos) {
+  auto has_shell_unsafe_chars = [](const std::string& value) {
+    for (unsigned char c : value) {
+      if (c < 0x20 || c == 0x7f) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (url.find('\'') != std::string::npos || url.find('\\') != std::string::npos ||
+      has_shell_unsafe_chars(url)) {
     error = "The configured title update URL is invalid.";
     return false;
   }
   const std::string destination_str = destination.string();
-  if (destination_str.find('\'') != std::string::npos) {
+  if (destination_str.find('\'') != std::string::npos ||
+      has_shell_unsafe_chars(destination_str)) {
     error = "The temporary download path is not usable.";
     return false;
   }
-  const std::string command = "curl -fsSL --connect-timeout 30 --max-time 600 -o '" +
-                              destination_str + "' '" + url + "'";
-  REXLOG_INFO("Downloading Silent Hill: Downpour title update via curl");
+  // Minimal distributions may ship wget without curl (or vice versa). Prefer
+  // curl, then fall back to wget so the installer does not depend on one
+  // specific tool being installed.
+  std::string command;
+  const char* tool_name = nullptr;
+  if (std::system("command -v curl >/dev/null 2>&1") == 0) {
+    tool_name = "curl";
+    command = "curl -fsSL --connect-timeout 30 --max-time 600 -o '" + destination_str +
+              "' '" + url + "'";
+  } else if (std::system("command -v wget >/dev/null 2>&1") == 0) {
+    tool_name = "wget";
+    command = "wget -q -T 30 -t 1 -O '" + destination_str + "' '" + url + "'";
+  } else {
+    error = "No HTTP downloader found. Install curl or wget, or select the title update "
+            "file manually.";
+    return false;
+  }
+  REXLOG_INFO("Downloading Silent Hill: Downpour title update via {}", tool_name);
   const int status = std::system(command.c_str());
   if (status != 0) {
-    error = "The download failed (curl exit status " + std::to_string(status) +
+    error = "The download failed (" + std::string(tool_name) + " exit status " +
+            std::to_string(status) +
             "). Check your internet connection, or select the title update file manually.";
     return false;
   }
@@ -683,6 +711,47 @@ void RelaunchSelfOrResume(rex::PathConfig runtime_paths,
         "Failed to spawn fresh downpour.exe after install (Win32 error {}); "
         "falling back to inline resume callback.",
         GetLastError());
+  }
+#elif defined(__linux__)
+  // Replace this process image with a fresh launch so it sees the staged TU1
+  // files and skips the wizard. Preserve the original argv (game_data_root
+  // override, dev cvars, etc.) and environment.
+  char exe_buf[4096];
+  const ssize_t exe_len = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+  std::string exe_path;
+  if (exe_len > 0 && static_cast<size_t>(exe_len) < sizeof(exe_buf)) {
+    exe_buf[exe_len] = '\0';
+    exe_path = exe_buf;
+  }
+  std::vector<std::string> args;
+  {
+    std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
+    std::string arg;
+    while (std::getline(cmdline, arg, '\0')) {
+      if (!arg.empty()) {
+        args.push_back(std::move(arg));
+      }
+    }
+  }
+  if (!exe_path.empty() && !args.empty()) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& arg : args) {
+      argv.push_back(arg.data());
+    }
+    argv.push_back(nullptr);
+    REXLOG_INFO(
+        "Install step complete; restarting downpour to pick up the "
+        "freshly-staged files. Process image replaces itself now.");
+    execv(exe_path.c_str(), argv.data());
+    REXLOG_ERROR(
+        "Failed to exec fresh downpour after install (errno {}: {}); "
+        "falling back to inline resume callback.",
+        errno, std::strerror(errno));
+  } else {
+    REXLOG_ERROR(
+        "Failed to resolve executable path or command line for restart; "
+        "falling back to inline resume callback.");
   }
 #endif
   if (complete) {
